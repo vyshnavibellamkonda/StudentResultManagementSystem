@@ -40,9 +40,9 @@ error_reporting(0);
       </td>
     </tr>
     <tr>
-      <td>Subject Name</td>
+      <td>Subject Name (exact match)</td>
       <td>
-      <input type="text" name="subject" required="required" placeholder="Subject Name" autofocus required></input>
+      <input type="text" name="subject" required="required" placeholder="Exact Subject Name" autofocus required></input>
       </td>
     </tr>
     </table>
