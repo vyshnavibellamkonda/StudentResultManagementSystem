@@ -1,18 +1,113 @@
+<?php
+$id = isset($_GET['id']) ? trim($_GET['id']) : '';
+$branch = isset($_GET['branch']) ? trim($_GET['branch']) : '';
+$subject = isset($_GET['subject']) ? trim($_GET['subject']) : '';
+$year = isset($_GET['year']) ? trim($_GET['year']) : '';
+$student = null;
+$subjectResults = array();
+$reportError = '';
+
+function get_result(\mysqli_stmt $statement)
+{
+    $rows = array();
+    $statement->store_result();
+    $metadata = $statement->result_metadata();
+    $fields = array();
+    $currentRow = array();
+    $parameters = array();
+    while ($field = $metadata->fetch_field()) {
+        $fields[] = $field->name;
+        $currentRow[$field->name] = null;
+        $parameters[] = &$currentRow[$field->name];
+    }
+
+    call_user_func_array(array($statement, 'bind_result'), $parameters);
+    while ($statement->fetch()) {
+        $row = array();
+        foreach ($fields as $field) {
+            $row[$field] = $currentRow[$field];
+        }
+        $rows[] = $row;
+    }
+    return $rows;
+}
+
+function escape_html($value)
+{
+    return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+}
+
+if ($id === '' || $branch === '' || $subject === '' || $year === '') {
+    $reportError = 'Please provide a student, branch, academic year, and subject.';
+} else {
+    $con = mysqli_connect("localhost", "root", "", "srms");
+    if (!$con) {
+        $reportError = 'Unable to connect to the results database.';
+    } else {
+        $sql = "SELECT s.StudentName, s.StudentID, s.ClassID, SUM(m.Marks) AS TotalMarks
+                FROM students AS s
+                JOIN class AS c ON c.ClassID = s.ClassID
+                JOIN marks AS m ON m.StudentID = s.StudentID AND m.ClassID = s.ClassID
+                WHERE c.BranchName = ? AND c.AcademicYear = ? AND s.StudentID = ?
+                GROUP BY s.StudentName, s.StudentID, s.ClassID";
+        $query = $con->prepare($sql);
+        if ($query) {
+            $query->bind_param("sss", $branch, $year, $id);
+            if ($query->execute()) {
+                $students = get_result($query);
+                if (count($students) > 0) {
+                    $student = $students[0];
+                }
+            } else {
+                $reportError = 'Unable to retrieve the student result.';
+            }
+            $query->close();
+        } else {
+            $reportError = 'Unable to prepare the student result query.';
+        }
+
+        if ($student !== null && $reportError === '') {
+            $sql = "SELECT subj.SubjectName, m.Marks
+                    FROM students AS s
+                    JOIN class AS c ON c.ClassID = s.ClassID
+                    JOIN marks AS m ON m.StudentID = s.StudentID AND m.ClassID = s.ClassID
+                    JOIN subjects AS subj ON subj.SubjectID = m.SubjectID
+                    WHERE c.BranchName = ? AND c.AcademicYear = ? AND s.StudentID = ?
+                      AND subj.SubjectName = ?
+                    ORDER BY subj.SubjectName";
+            $query = $con->prepare($sql);
+            if ($query) {
+                $query->bind_param("ssss", $branch, $year, $id, $subject);
+                if ($query->execute()) {
+                    $subjectResults = get_result($query);
+                } else {
+                    $reportError = 'Unable to retrieve the selected subject result.';
+                }
+                $query->close();
+            } else {
+                $reportError = 'Unable to prepare the selected subject query.';
+            }
+        }
+
+        $con->close();
+    }
+}
+?>
+<!DOCTYPE html>
 <html>
 <head>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.7.0/css/font-awesome.min.css">
 <script src="pdf.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.9.2/html2pdf.bundle.js"></script>
-</head>
 <style>
 .center {
-margin-left: auto;
-margin-right: auto;
+  margin-left: auto;
+  margin-right: auto;
 }
 .centerx {
-margin-left: auto;
-margin-right: auto;
-display: block;
+  margin-left: auto;
+  margin-right: auto;
+  display: block;
 }
 .btn {
   background-color: DodgerBlue;
@@ -26,91 +121,51 @@ display: block;
   background-color: RoyalBlue;
 }
 </style>
+</head>
 <body id="invoice">
+  <div class="header">
+    <div class="image"><img src="img/v.png" class="centerx" height="150px" alt="School logo"></div>
+  </div>
+  <button class="btn" id="download"><i class="fa fa-download"></i> Download</button>
 
-    <div class="header">
-    <div class="image"><img src="img/v.png" class="centerx" height="150px"></div><div class="header"></div></div>
-    <button class="btn" id="download" style="margin-left:680px;"><i class="fa fa-download"></i> Download</button>
+  <?php if ($reportError !== '') { ?>
+    <p role="alert"><?php echo escape_html($reportError); ?></p>
+  <?php } elseif ($student === null) { ?>
+    <p>No result found for this student, branch, and academic year.</p>
+  <?php } else { ?>
+    <h1>Student Result</h1>
+    <table border="1" class="center">
+      <tr>
+        <th>Student ID</th>
+        <th>Student Name</th>
+        <th>Class ID</th>
+        <th>Total Marks</th>
+      </tr>
+      <tr>
+        <td><?php echo escape_html($student['StudentID']); ?></td>
+        <td><?php echo escape_html($student['StudentName']); ?></td>
+        <td><?php echo escape_html($student['ClassID']); ?></td>
+        <td><?php echo escape_html($student['TotalMarks']); ?></td>
+      </tr>
+    </table>
 
-<?php
-$id=$_GET['id'];
-$branch=$_GET['branch'];
-$subject=$_GET['subject'];
-$year=$_GET['year'];
-function get_result(\mysqli_stmt $statement)
-{
-    $result = array();
-    $statement->store_result();
-    for ($i = 0; $i < $statement->num_rows; $i++)
-    {
-        $metadata = $statement->result_metadata();
-        $params = array();
-        while ($field = $metadata->fetch_field())
-        {
-            $params[] = &$result[$i][$field->name];
-        }
-        call_user_func_array(array($statement, 'bind_result'), $params);
-        $statement->fetch();
-    }
-    return $result;
-}
-$con = mysqli_connect("localhost","root","","srms");
-$sql="SELECT t.StudentName, t.StudentID, t.ClassID, SUM(t.Marks) from
-(SELECT sts.StudentName, sts.StudentID, sts.ClassID, tr.Marks from 
-students as sts join marks as tr on tr.StudentID=sts.StudentID) as t
-WHERE ClassID IN (SELECT ClassID FROM class WHERE BranchName=? and AcademicYear=?)
-and StudentID=?";
-$query = $con->prepare($sql);
-$query->bind_param("sss", $branch, $year, $id);
-$query->execute();
-$result = get_result($query);
-while ($row = array_shift($result)) {
-?>
-<table border="1" class="center">
-  <tr>
-      <th>Student ID</th>
-      <th>Student Name</th>
-      <th>Class ID</th>
-      <th>Total</th>
-  </tr>
-  <tr>
-      <td><?php echo $row['StudentID'];?></td>
-      <td><?php echo $row['StudentName'];?></td>
-      <td><?php echo $row['ClassID'];?></td>
-      <td><?php echo $row['SUM(t.Marks)'];?></td>
-  </tr>
-</table>
-<?php
-}
-$sql="SELECT t.StudentName, t.StudentID, t.ClassID, t.Marks, t.SubjectID, subjects.SubjectName from 
-((SELECT sts.StudentName, sts.StudentID, sts.ClassID, tr.Marks, tr.SubjectID from 
-students as sts join marks as tr on tr.StudentID=sts.StudentID) as t
-join subjects on subjects.SubjectID=t.SubjectID)  WHERE ClassID IN (SELECT ClassID FROM class WHERE BranchName=? and AcademicYear=?)
-and StudentID=?";
-$query = $con->prepare($sql);
-$query->bind_param("sss", $branch, $year, $id);
-$query->execute();
-$result = get_result($query);
-?>
-<table border="1" class="center">
-  <tr>
-      <th>Subject Name</th>
-      <th>Marks</th>
-  </tr>
-  <?php
-while ($row = array_shift($result)) {
-?>
-  <tr>
-      <td><?php echo $row['SubjectID'];?></td>
-      <td><?php echo $row['Marks'];?></td>
-  </tr>
-<?php
-}
-?>
-</table>
-<?php
-$con->close();
-?>
-
+    <h2>Marks for <?php echo escape_html($subject); ?></h2>
+    <?php if (count($subjectResults) === 0) { ?>
+      <p>No marks found for this subject.</p>
+    <?php } else { ?>
+      <table border="1" class="center">
+        <tr>
+          <th>Subject Name</th>
+          <th>Marks</th>
+        </tr>
+        <?php foreach ($subjectResults as $result) { ?>
+          <tr>
+            <td><?php echo escape_html($result['SubjectName']); ?></td>
+            <td><?php echo escape_html($result['Marks']); ?></td>
+          </tr>
+        <?php } ?>
+      </table>
+    <?php } ?>
+  <?php } ?>
 </body>
 </html>
